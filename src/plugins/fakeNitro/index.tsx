@@ -215,8 +215,64 @@ function getStickerContentItems(content: string) {
     });
 }
 
+function transformAst(ast: any[], content: string | undefined) {
+    try {
+        if (!settings.store.transformCompoundSentence && ast.length > 1) {
+            return ast;
+        }
+
+        const stickerItems = getStickerContentItems(content ?? "");
+        return ast.flatMap(node => {
+            if (node.type !== "paragraph" || !Array.isArray(node.value)) {
+                return transformLink(node, stickerItems);
+            }
+
+            if (!settings.store.transformCompoundSentence && node.value.length > 1) {
+                return node;
+            }
+
+            const k = "content" in node ? "content" : "value";
+            const v = node[k];
+            if (!Array.isArray(v)) {
+                return v;
+            }
+
+            return {
+                ...node,
+                [k]: v.flatMap(child => transformLink(child, stickerItems))
+            };
+        });
+    } catch (e) {
+        logger.error("Error transforming AST:", e);
+    }
+
+    return ast;
+}
+
 function transformLink(node: any, stickerItems: string[]) {
     if (node.type !== "link" && node.type !== "attachmentLink") {
+        if (Array.isArray(node.content)) {
+            return {
+                ...node,
+                content: transformAst(node.content, undefined)
+            };
+        }
+
+        const { value } = node;
+        if (Array.isArray(value)) {
+            return {
+                ...node,
+                value: transformAst(value, undefined)
+            };
+        }
+
+        if (Array.isArray(value?.content)) {
+            return {
+                ...node,
+                value: { ...value, content: transformAst(value.content, undefined) }
+            };
+        }
+
         return node;
     }
 
@@ -636,31 +692,7 @@ export default definePlugin({
         if (!Array.isArray(child.props.children)) child.props.children = [child.props.children];
     },
 
-    transformAst(ast: any[], content: string | undefined) {
-        try {
-            if (!settings.store.transformCompoundSentence && ast.length > 1) {
-                return ast;
-            }
-
-            const stickerItems = getStickerContentItems(content ?? "");
-            return ast.flatMap(node => {
-                if (node.type !== "paragraph" || !Array.isArray(node.value)) {
-                    return transformLink(node, stickerItems);
-                }
-
-                if (!settings.store.transformCompoundSentence && node.value.length > 1) {
-                    return node;
-                }
-
-                const value = node.value.flatMap(child => transformLink(child, stickerItems));
-                return value.length ? { ...node, value } : [];
-            });
-        } catch (e) {
-            logger.error("Error transforming AST:", e);
-        }
-
-        return ast;
-    },
+    transformAst,
 
     patchFakeNitroStickers(stickers: Array<any>, message: Message) {
         const gifAttachmentUrls = message.attachments
